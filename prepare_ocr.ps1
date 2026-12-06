@@ -3,35 +3,60 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $tools = Join-Path $PSScriptRoot '.build-tools'
 New-Item -ItemType Directory -Force -Path $tools | Out-Null
-$cmd = Get-Command tesseract.exe -ErrorAction SilentlyContinue
-$candidates = @($env:CLUBADMIN_TESSERACT_DIR, 'E:\hyinya', (Join-Path $env:ProgramFiles 'Tesseract-OCR'))
-if ($cmd) { $candidates += (Split-Path -Parent $cmd.Source) }
-$source = $null
-foreach ($p in $candidates) {
-    if (-not $p) { continue }
-    if (-not (Test-Path -LiteralPath $p -PathType Container -ErrorAction SilentlyContinue)) { continue }
-    if (Test-Path -LiteralPath (Join-Path $p 'tesseract.exe') -PathType Leaf) { $source = $p; break }
-}
-if (-not $source) {
-    $source = Join-Path $tools 'tesseract-5.5.0'
-    if (-not (Test-Path -LiteralPath (Join-Path $source 'tesseract.exe'))) {
-        $installer = Join-Path $tools 'tesseract-ocr-w64-setup-5.5.0.20241111.exe'
-        if (-not (Test-Path -LiteralPath $installer)) {
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/tesseract-ocr/tesseract/releases/download/5.5.0/tesseract-ocr-w64-setup-5.5.0.20241111.exe' -OutFile "$installer.part"
-            Move-Item -LiteralPath "$installer.part" -Destination $installer -Force
-        }
-        if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne 'F3FC4236425B690C8BE756F35793F77394EE004BE0A6460A440C754D892F68BC') {
-            Remove-Item -LiteralPath $installer -Force
-            throw 'Tesseract installer SHA256 mismatch.'
-        }
-        # Never install over an existing directory. NSIS /D must be the final argument, unquoted.
-        if (Test-Path -LiteralPath $source) { throw "Incomplete OCR folder: $source. Inspect it before retrying." }
-        Write-Host 'Preparing Tesseract. Windows may request installation permission.'
-        $proc = Start-Process -FilePath $installer -ArgumentList ('/S /D=' + $source) -Wait -PassThru
-        if ($proc.ExitCode -ne 0) { throw "Tesseract installer failed: $($proc.ExitCode)" }
+$preferred = Join-Path $tools 'tesseract-5.5.0'
+function Find-OcrSource {
+    $paths = @($env:CLUBADMIN_TESSERACT_DIR, $preferred, 'E:\hyinya')
+    foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432)) {
+        if ($base) { $paths += [IO.Path]::Combine($base, 'Tesseract-OCR') }
     }
+    if ($env:LOCALAPPDATA) {
+        $paths += [IO.Path]::Combine($env:LOCALAPPDATA, 'Programs\Tesseract-OCR')
+        $paths += [IO.Path]::Combine($env:LOCALAPPDATA, 'Tesseract-OCR')
+    }
+    $cmd = Get-Command tesseract.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd) { $paths += (Split-Path -Parent $cmd.Source) }
+    foreach ($hive in @('HKLM:', 'HKCU:')) {
+        foreach ($key in @('Software\Tesseract-OCR', 'Software\WOW6432Node\Tesseract-OCR', 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Tesseract-OCR', 'Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Tesseract-OCR')) {
+            $entry = Get-ItemProperty -LiteralPath "$hive\$key" -ErrorAction SilentlyContinue
+            if ($entry) { $paths += @($entry.InstallDir, $entry.InstallLocation, $entry.Path) }
+        }
+    }
+    foreach ($p in ($paths | Where-Object { $_ -is [string] -and $_.Trim() } | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $p -PathType Container -ErrorAction SilentlyContinue)) { continue }
+        $exePath = [IO.Path]::Combine($p, 'tesseract.exe')
+        if (Test-Path -LiteralPath $exePath -PathType Leaf) { return (Resolve-Path -LiteralPath $p).Path }
+    }
+    return $null
 }
-if (-not (Test-Path -LiteralPath (Join-Path $source 'tesseract.exe') -PathType Leaf)) { throw 'Tesseract executable missing.' }
+$source = Find-OcrSource
+if (-not $source) {
+    $installer = Join-Path $tools 'tesseract-ocr-w64-setup-5.5.0.20241111.exe'
+    if (-not (Test-Path -LiteralPath $installer)) {
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/tesseract-ocr/tesseract/releases/download/5.5.0/tesseract-ocr-w64-setup-5.5.0.20241111.exe' -OutFile "$installer.part"
+        Move-Item -LiteralPath "$installer.part" -Destination $installer -Force
+    }
+    if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne 'F3FC4236425B690C8BE756F35793F77394EE004BE0A6460A440C754D892F68BC') {
+        Remove-Item -LiteralPath $installer -Force
+        throw 'Tesseract installer SHA256 mismatch.'
+    }
+    # This NSIS release can ignore /D. Use the default destination on CI,
+    # and rediscover the actual installation directory after it exits.
+    if ($env:GITHUB_ACTIONS -eq 'true') { $installArgs = '/S' }
+    else {
+        if (Test-Path -LiteralPath $preferred) { throw "Incomplete OCR folder: $preferred. Inspect it before retrying." }
+        $installArgs = '/S /D=' + $preferred
+    }
+    Write-Host "Preparing Tesseract with arguments: $installArgs"
+    $proc = Start-Process -FilePath $installer -ArgumentList $installArgs -Wait -PassThru
+    Write-Host "Tesseract installer exit code: $($proc.ExitCode)"
+    if ($proc.ExitCode -notin @(0,3010)) { throw "Tesseract installer failed: $($proc.ExitCode)" }
+    for ($i = 0; $i -lt 12; $i++) {
+        $source = Find-OcrSource
+        if ($source) { break }
+        Start-Sleep -Seconds 2
+    }
+    if (-not $source) { throw 'Tesseract executable missing after installation. Checked Program Files, LocalAppData, registry, PATH and requested folder.' }
+}
 Write-Host "OCR source: $source"
 $dest = Join-Path $PSScriptRoot 'vendor\tesseract'
 if ((Resolve-Path -LiteralPath $source).Path.TrimEnd('\') -eq $dest.TrimEnd('\')) { throw 'Choose the original OCR installation, not vendor.' }
