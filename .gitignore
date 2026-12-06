@@ -1,0 +1,15 @@
+node_modules/
+.venv/
+dist/
+backend/build/
+backend/dist/
+backend/*.spec
+backend/__pycache__/
+vendor/
+*.log
+settings.json
+casino-v1.json
+.env
+
+.build-tools/
+*.part

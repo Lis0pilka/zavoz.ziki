@@ -1,0 +1,60 @@
+{
+  "name": "clubadmin-electron",
+  "version": "1.7.0",
+  "description": "ClubAdmin Electron — локальный помощник для разрешённого администрирования",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis portable --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^42.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "local.clubadmin.electron",
+    "productName": "ClubAdmin",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "package.json",
+      "casino-store.js"
+    ],
+    "extraResources": [
+      {
+        "from": "backend/dist/ClubAdminService",
+        "to": "service"
+      },
+      {
+        "from": "vendor/tesseract",
+        "to": "tesseract"
+      }
+    ],
+    "win": {
+      "icon": "renderer/assets/ClubAdmin.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "portable": {
+      "artifactName": "ClubAdmin-Electron.exe"
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "nsis": {
+      "artifactName": "ClubAdmin-Setup-${version}-x64.exe",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ClubAdmin",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    }
+  }
+}
