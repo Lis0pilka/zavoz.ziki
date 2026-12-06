@@ -8,7 +8,9 @@ $candidates = @($env:CLUBADMIN_TESSERACT_DIR, 'E:\hyinya', (Join-Path $env:Progr
 if ($cmd) { $candidates += (Split-Path -Parent $cmd.Source) }
 $source = $null
 foreach ($p in $candidates) {
-    if ($p -and (Test-Path -LiteralPath (Join-Path $p 'tesseract.exe') -PathType Leaf)) { $source = $p; break }
+    if (-not $p) { continue }
+    if (-not (Test-Path -LiteralPath $p -PathType Container -ErrorAction SilentlyContinue)) { continue }
+    if (Test-Path -LiteralPath (Join-Path $p 'tesseract.exe') -PathType Leaf) { $source = $p; break }
 }
 if (-not $source) {
     $source = Join-Path $tools 'tesseract-5.5.0'
